@@ -12,7 +12,7 @@ Wails 製の常駐型 SKK ポップアップ入力窓。ホットキーで呼び
 |---|---|
 | Linux + Wayland (Hyprland 推奨) | `wl-clipboard` (`wl-copy`)、WebKit2GTK 4.1、任意で `wtype` (自動貼り付け時) |
 | Windows 10 以降 | 追加要件なし (ホットキーはアプリ内登録) |
-| macOS | 自動貼り付けを使う場合、`osascript` が使う **Accessibility / Automation 権限**の許可 |
+| macOS | 自動貼り付けを使う場合は **アクセシビリティ** の許可 |
 
 ## インストール
 
@@ -97,9 +97,11 @@ v0.10.6 からは、常駐アプリにホットキーを直接登録できます
 
 入力窓はすべてのデスクトップ (Spaces) とフルスクリーンのアプリ上に表示できます。Dock 側での「割り当て先」の設定は不要です。
 
-フォーカス復帰は macOS の標準 API を使用し、追加の権限は不要です。自動貼り付けは System Events 経由で行うため、初回実行時に **Accessibility** と **Automation** の権限許可を求められます (`システム設定 > プライバシーとセキュリティ`)。自動起動は「ログイン項目」またはユーザー用 LaunchAgent に登録してください。
+フォーカス復帰には追加の権限は不要です。自動貼り付けは Core Graphics でキーを送信します。初回の自動貼り付け時に許可を求められたら、**システム設定 → プライバシーとセキュリティ → アクセシビリティ** で表示されたアプリを許可してください。オートメーションの許可は不要です。
 
-macOS では設定の `paste_key` の `ctrl` は **Cmd** として扱われます (`ctrl+v` → Cmd+V)。
+macOS では `paste_key` の `ctrl` は **Cmd** として扱われます (`ctrl+v` → Cmd+V、`ctrl+shift+v` → Cmd+Shift+V)。貼り付けを速くするには、**⋮ → 設定 → クリップボード / 貼り付け → 待ち時間 (ms)** を既定の 80 から 20 や 0 に下げて試せます。設定時間が過ぎても元のアプリが最前面に戻らない場合は、さらに最大 250 ms 待ちます。貼り付け先を確認できない場合はコピーだけ行います。
+
+自動起動は「ログイン項目」またはユーザー用 LaunchAgent に登録してください。
 
 ## 使い方
 
@@ -178,7 +180,7 @@ restore_focus = true
 [clipboard]
 # "wl-copy" | "wails" (既定: Linux=wl-copy, Windows/macOS=wails)
 backend = "wl-copy"
-# コピー後に自動で貼り付けショートカットを送出 (Linux: wtype, Windows: SendInput, macOS: osascript)
+# コピー後に自動で貼り付けショートカットを送出 (Linux: wtype, Windows: SendInput, macOS: CGEvent)
 auto_paste = true
 # 自動貼り付け時、フォーカス復帰から送出までの待ち時間 (ミリ秒)
 auto_paste_delay_ms = 80

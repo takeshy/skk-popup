@@ -1,13 +1,15 @@
 //go:build darwin
 
-// Focus restoration uses AppKit without Automation permissions. Automatic
-// paste uses System Events and requires Accessibility/Automation permission.
+// Focus restoration uses AppKit. Auto-paste uses Core Graphics and
+// requires Accessibility permission only when sending keyboard events.
 package desktop
 
 /*
 #cgo CFLAGS: -x objective-c
-#cgo LDFLAGS: -framework Cocoa
+#cgo LDFLAGS: -framework Cocoa -framework CoreGraphics
 #import <Cocoa/Cocoa.h>
+#import <Carbon/Carbon.h>
+#import <CoreGraphics/CoreGraphics.h>
 
 static int skkFrontmostPID(void) {
     __block int pid = 0;
@@ -30,16 +32,34 @@ static void skkRestoreFocus(int pid) {
         }
     });
 }
+
+static bool skkPostPaste(int pid, bool shift) {
+    CGEventFlags flags = kCGEventFlagMaskCommand;
+    if (shift) flags |= kCGEventFlagMaskShift;
+
+    // Allocate both events before posting so a failure can't leave V down.
+    CGEventRef down = CGEventCreateKeyboardEvent(NULL, kVK_ANSI_V, true);
+    CGEventRef up = CGEventCreateKeyboardEvent(NULL, kVK_ANSI_V, false);
+    if (!down || !up) {
+        if (down) CFRelease(down);
+        if (up) CFRelease(up);
+        return false;
+    }
+    CGEventSetFlags(down, flags);
+    CGEventSetFlags(up, flags);
+    // Keep both events directed at the original app even if focus changes.
+    CGEventPostToPid(pid, down);
+    CGEventPostToPid(pid, up);
+    CFRelease(down);
+    CFRelease(up);
+    return true;
+}
 */
 import "C"
 
 import (
-	"context"
-	"fmt"
-	"os/exec"
-	"strings"
+	"errors"
 	"sync"
-	"time"
 )
 
 type Darwin struct {
@@ -51,25 +71,13 @@ func newPlatform() Platform { return &Darwin{} }
 
 func (*Darwin) Name() string { return "darwin" }
 
-func osascript(script string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "osascript", "-e", script)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		if detail := strings.TrimSpace(string(out)); detail != "" {
-			return "", fmt.Errorf("osascript: %w: %s", err, detail)
-		}
-		return "", fmt.Errorf("osascript: %w", err)
-	}
-	return strings.TrimSpace(string(out)), nil
-}
+func frontmostPID() int { return int(C.skkFrontmostPID()) }
 
 // RememberFocus snapshots the frontmost application, excluding ourselves.
 func (d *Darwin) RememberFocus() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.pid = int(C.skkFrontmostPID())
+	d.pid = frontmostPID()
 }
 
 // RestoreFocus reactivates the remembered application without reopening us.
@@ -83,14 +91,21 @@ func (d *Darwin) RestoreFocus() {
 	}
 }
 
-// PasteKeys sends the configured paste shortcut via System Events. The
-// config's "ctrl" modifier maps to Cmd, macOS's paste modifier.
-func (*Darwin) PasteKeys(shortcut string) error {
-	modifiers := "command down"
-	if shortcut == PasteCtrlShiftV {
-		// Some terminals (iTerm2 default profile) paste on Cmd+Shift+V.
-		modifiers = "{command down, shift down}"
+func (d *Darwin) PasteKeys(shortcut string) error {
+	d.mu.Lock()
+	pid := d.pid
+	d.pid = 0
+	d.mu.Unlock()
+
+	return pasteWhenFocused(pid, shortcut, frontmostPID, postPaste)
+}
+
+func postPaste(pid int, shift bool) error {
+	if !bool(C.CGPreflightPostEventAccess()) && !bool(C.CGRequestPostEventAccess()) {
+		return errors.New("allow Accessibility access in System Settings > Privacy & Security > Accessibility to enable auto-paste")
 	}
-	_, err := osascript(fmt.Sprintf(`tell application "System Events" to keystroke "v" using %s`, modifiers))
-	return err
+	if !bool(C.skkPostPaste(C.int(pid), C.bool(shift))) {
+		return errors.New("could not create Core Graphics keyboard events")
+	}
+	return nil
 }
